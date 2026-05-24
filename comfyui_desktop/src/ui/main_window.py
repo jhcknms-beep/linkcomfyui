@@ -1,5 +1,5 @@
 from __future__ import annotations
-import json, logging
+import json, logging, os, subprocess
 from pathlib import Path
 from datetime import datetime
 
@@ -8,10 +8,10 @@ from PySide6.QtWidgets import (
     QToolBar, QStatusBar, QMenuBar, QMenu, QDialog,
     QFormLayout, QLineEdit, QSpinBox, QComboBox, QDialogButtonBox,
     QLabel, QPushButton, QPlainTextEdit, QFileDialog, QMessageBox,
-    QApplication,
+    QApplication, QScrollArea,
 )
 from PySide6.QtCore import Qt, QSettings, QTimer
-from PySide6.QtGui import QAction
+from PySide6.QtGui import QAction, QPixmap
 
 from src.ui.styles import get_theme
 from src.ui.prompt_panel import PromptPanel
@@ -23,6 +23,90 @@ from src.engine.comfyui_client import ComfyUIClient
 from src.utils.config import AppConfig
 
 logger = logging.getLogger(__name__)
+
+
+class ImagePreviewDialog(QDialog):
+    def __init__(self, image_paths: list[str], title: str = "", parent=None):
+        super().__init__(parent)
+        self._paths = image_paths
+        self._idx = 0
+        self.setWindowTitle(title or "图片预览")
+        self.resize(900, 700)
+        self._setup_ui()
+        if image_paths:
+            self._show_image(0)
+
+    def _setup_ui(self):
+        layout = QVBoxLayout(self)
+        self.image_label = QLabel()
+        self.image_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.image_label.setMinimumSize(400, 300)
+        self.image_label.setScaledContents(False)
+        self.scroll = QScrollArea()
+        self.scroll.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setWidget(self.image_label)
+        layout.addWidget(self.scroll, 1)
+
+        nav = QHBoxLayout()
+        nav.addStretch()
+        self.prev_btn = QPushButton("< 上一张")
+        self.prev_btn.clicked.connect(self._prev)
+        nav.addWidget(self.prev_btn)
+        self.count_label = QLabel()
+        nav.addWidget(self.count_label)
+        self.next_btn = QPushButton("下一张 >")
+        self.next_btn.clicked.connect(self._next)
+        nav.addWidget(self.next_btn)
+        nav.addStretch()
+
+        open_btn = QPushButton("打开所在文件夹")
+        open_btn.clicked.connect(self._open_folder)
+        nav.addWidget(open_btn)
+        layout.addLayout(nav)
+
+        self._update_nav()
+
+    def _show_image(self, idx: int):
+        if not self._paths or idx < 0 or idx >= len(self._paths):
+            return
+        self._idx = idx
+        path = self._paths[idx]
+        if not Path(path).is_file():
+            self.image_label.setText(f"文件不存在:\n{path}")
+            self._update_nav()
+            return
+        pix = QPixmap(path)
+        if pix.isNull():
+            self.image_label.setText(f"无法加载图片（格式不支持或文件损坏）:\n{path}")
+            self._update_nav()
+            return
+        self.image_label.setPixmap(pix)
+        self.image_label.setScaledContents(False)
+        self.setWindowTitle(f"{Path(path).name} — 图片预览")
+        self._update_nav()
+
+    def _prev(self):
+        if self._idx > 0:
+            self._show_image(self._idx - 1)
+
+    def _next(self):
+        if self._idx < len(self._paths) - 1:
+            self._show_image(self._idx + 1)
+
+    def _update_nav(self):
+        n = len(self._paths)
+        self.prev_btn.setEnabled(self._idx > 0)
+        self.next_btn.setEnabled(self._idx < n - 1)
+        self.count_label.setText(f" {self._idx + 1} / {n} " if n > 0 else "")
+
+    def _open_folder(self):
+        if self._paths:
+            d = str(Path(self._paths[self._idx]).parent)
+            if os.name == "nt":
+                os.startfile(d)
+            else:
+                subprocess.Popen(["xdg-open", d])
 
 
 class SettingsDialog(QDialog):
@@ -265,6 +349,7 @@ class MainWindow(QMainWindow):
         self.queue_panel = QueuePanel()
         self.queue_panel.retry_task.connect(self._retry_task)
         self.queue_panel.remove_task.connect(self._remove_task)
+        self.queue_panel.task_double_clicked.connect(self._on_preview_task)
         right_layout.addWidget(self.queue_panel, 2)
 
         splitter.addWidget(self._right_panel)
@@ -311,7 +396,7 @@ class MainWindow(QMainWindow):
             return
 
         self.engine = QueueEngine(self.config)
-        self.engine.set_tasks(self._all_tasks)
+        self.engine.set_tasks(pending)
 
         self.engine.task_started.connect(self._on_task_started)
         self.engine.task_progress.connect(self._on_task_progress)
@@ -375,6 +460,18 @@ class MainWindow(QMainWindow):
             del self._all_tasks[row]
             self.queue_panel.set_tasks(self._all_tasks)
             self._append_log(f"移除任务 #{row+1}")
+
+    def _on_preview_task(self, row: int):
+        if row >= len(self._all_tasks):
+            return
+        task = self._all_tasks[row]
+        if task.status == TaskStatus.COMPLETED and task.result_images:
+            dlg = ImagePreviewDialog(
+                task.result_images,
+                title=f"{task.prompt_summary()} — 图片预览",
+                parent=self,
+            )
+            dlg.exec()
 
     def _clear_completed(self):
         self._all_tasks = [t for t in self._all_tasks if t.status != TaskStatus.COMPLETED]

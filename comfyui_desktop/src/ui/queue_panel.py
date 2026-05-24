@@ -14,6 +14,7 @@ STATUS_TEXT = {TaskStatus.PENDING: "排队中", TaskStatus.RUNNING: "进行中",
 class QueuePanel(QWidget):
     retry_task = Signal(int)
     remove_task = Signal(int)
+    task_double_clicked = Signal(int)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -38,6 +39,7 @@ class QueuePanel(QWidget):
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._context_menu)
+        self.table.doubleClicked.connect(self._on_double_click)
         layout.addWidget(self.table, 1)
 
     def set_tasks(self, tasks: list[TaskItem]):
@@ -85,7 +87,9 @@ class QueuePanel(QWidget):
         if row < 0: return
         menu = QMenu(self)
         ra = menu.addAction("重试"); da = menu.addAction("移除此任务")
-        menu.addSeparator(); ca = menu.addAction("复制 Prompt")
+        menu.addSeparator()
+        ca = menu.addAction("复制 Prompt")
+        oa = menu.addAction("打开图片位置")
         act = menu.exec(self.table.viewport().mapToGlobal(pos))
         if act == ra: self.retry_task.emit(row)
         elif act == da: self.remove_task.emit(row)
@@ -94,3 +98,11 @@ class QueuePanel(QWidget):
             if it:
                 from PySide6.QtWidgets import QApplication
                 QApplication.clipboard().setText(it.text())
+        elif act == oa:
+            self.task_double_clicked.emit(row)
+
+    def _on_double_click(self, index):
+        row = index.row()
+        it = self.table.item(row, 3)
+        if it and it.text() == "已完成":
+            self.task_double_clicked.emit(row)

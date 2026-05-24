@@ -73,9 +73,9 @@ class PromptPanel(QWidget):
         self.size_combo.currentTextChanged.connect(self._on_size_change)
         r1.addWidget(self.size_combo)
         self.w_spin = QSpinBox(); self.w_spin.setRange(64, 4096); self.w_spin.setValue(512)
-        self.w_spin.setPrefix("W:"); r1.addWidget(self.w_spin)
+        r1.addWidget(QLabel("宽:")); r1.addWidget(self.w_spin)
         self.h_spin = QSpinBox(); self.h_spin.setRange(64, 4096); self.h_spin.setValue(512)
-        self.h_spin.setPrefix("H:"); r1.addWidget(self.h_spin)
+        r1.addWidget(QLabel("高:")); r1.addWidget(self.h_spin)
         self.w_spin.hide(); self.h_spin.hide()
         r1.addStretch(); gl.addLayout(r1)
 

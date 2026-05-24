@@ -1,0 +1,9 @@
+@echo off
+cd /d "%~dp0comfyui_desktop"
+echo AI Image Desktop - Starting...
+echo.
+echo Installing dependencies...
+pip install -r requirements.txt -q
+echo.
+echo Launching...
+start "" pythonw main.py

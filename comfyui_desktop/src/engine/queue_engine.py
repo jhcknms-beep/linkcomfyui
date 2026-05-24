@@ -7,13 +7,68 @@ from src.engine.task_item import TaskItem, TaskStatus
 from src.engine.comfyui_client import ComfyUIClient, ComfyUIError
 from src.utils.config import AppConfig
 
-logger = logging.getLogger(__name__)
+UI_ONLY_TYPES = {"MarkdownNote", "Note", "PreviewAny"}
+
+
+def convert_to_api_format(workflow: dict) -> dict:
+    """Convert ComfyUI new UI export format to old API format (dict of node_id -> node_data).
+
+    The new format has ``nodes`` as an array and ``links`` as a separate array.
+    The old API format has node data keyed by string node_id at the top level.
+    """
+    nodes = workflow.get("nodes")
+    if not isinstance(nodes, list):
+        return copy.deepcopy(workflow)
+
+    links = workflow.get("links", [])
+
+    link_lookup: dict[tuple[int, int], list] = {}
+    for link in links:
+        # Format: [link_id, src_node_id, src_slot, tgt_node_id, tgt_slot, type]
+        if len(link) >= 5:
+            src_id, src_slot, tgt_id, tgt_slot = link[1], link[2], link[3], link[4]
+        else:
+            src_id, src_slot, tgt_id, tgt_slot = link[0], link[1], link[2], link[3]
+        link_lookup[(tgt_id, tgt_slot)] = [str(src_id), src_slot]
+
+    result: dict = {}
+    for node in nodes:
+        node_type = node["type"]
+        if node_type in UI_ONLY_TYPES:
+            continue
+        node_id = str(node["id"])
+        node_data: dict = {
+            "class_type": node_type,
+            "inputs": {},
+            "_meta": {"title": node.get("title", "")},
+        }
+        widget_idx = 0
+        values = node.get("widgets_values", [])
+        for slot_idx, inp in enumerate(node.get("inputs", [])):
+            name = inp["name"]
+            link_val = inp.get("link")
+            if link_val is not None:
+                source = link_lookup.get((node["id"], slot_idx))
+                if source is not None:
+                    node_data["inputs"][name] = source
+            elif "widget" in inp:
+                if widget_idx < len(values):
+                    node_data["inputs"][name] = values[widget_idx]
+                # Composite widgets (seed, etc.) consume 2+ values in widgets_values.
+                # The seed widget stores [seed_number, control_mode].
+                if name == "seed":
+                    widget_idx += 2
+                else:
+                    widget_idx += 1
+        result[node_id] = node_data
+    return result
 
 
 def inject_prompt_into_workflow(workflow: dict, prompt: str, negative_prompt: str) -> dict:
     wf = copy.deepcopy(workflow)
     clip_nodes = sorted(
-        [(nid, nd) for nid, nd in wf.items() if nd.get("class_type") == "CLIPTextEncode"],
+        [(nid, nd) for nid, nd in wf.items()
+         if isinstance(nd, dict) and nd.get("class_type") == "CLIPTextEncode"],
         key=lambda x: x[0],
     )
     if not clip_nodes:
@@ -103,10 +158,12 @@ class QueueEngine(QThread):
                 raise ComfyUIError(f"工作流文件不存在: {wf_path}")
             with open(wf_path, "r", encoding="utf-8") as f:
                 workflow = json.load(f)
+            workflow = convert_to_api_format(workflow)
             workflow = inject_prompt_into_workflow(workflow, task.prompt, task.negative_prompt)
             for k, v in task.parameter_overrides.items():
                 for nd in workflow.values():
-                    if k in nd.get("inputs", {}): nd["inputs"][k] = v
+                    if isinstance(nd, dict) and k in nd.get("inputs", {}):
+                        nd["inputs"][k] = v
             cid = str(uuid.uuid4())
             pid = client.submit_prompt(workflow, cid)
             def on_progress(cur, mx, frac):
