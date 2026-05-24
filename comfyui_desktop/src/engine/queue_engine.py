@@ -2,7 +2,7 @@ from __future__ import annotations
 import json, copy, time, uuid, logging
 from pathlib import Path
 from datetime import datetime
-from PySide6.QtCore import QThread, Signal
+from PySide6.QtCore import QThread, Signal, QMutex, QMutexLocker
 from src.engine.task_item import TaskItem, TaskStatus
 from src.engine.comfyui_client import ComfyUIClient, ComfyUIError
 from src.utils.config import AppConfig
@@ -40,12 +40,31 @@ class QueueEngine(QThread):
         self._tasks: list[TaskItem] = []
         self._paused = False
         self._stopped = False
+        self._mutex = QMutex()
 
-    def set_tasks(self, tasks: list[TaskItem]): self._tasks = tasks
-    def tasks(self) -> list[TaskItem]: return self._tasks
-    def pause(self): self._paused = True
-    def resume(self): self._paused = False
-    def stop(self): self._stopped = True
+    def set_tasks(self, tasks: list[TaskItem]):
+        with QMutexLocker(self._mutex):
+            self._tasks = tasks
+
+    def tasks(self) -> list[TaskItem]:
+        with QMutexLocker(self._mutex):
+            return list(self._tasks)
+
+    def pause(self):
+        with QMutexLocker(self._mutex):
+            self._paused = True
+
+    def resume(self):
+        with QMutexLocker(self._mutex):
+            self._paused = False
+
+    def is_paused(self) -> bool:
+        with QMutexLocker(self._mutex):
+            return self._paused
+
+    def stop(self):
+        with QMutexLocker(self._mutex):
+            self._stopped = True
 
     def run(self):
         client = ComfyUIClient(self.config)
@@ -55,15 +74,26 @@ class QueueEngine(QThread):
             self.all_done.emit(); client.close(); return
         self.log_message.emit("ComfyUI 已连接，开始处理队列")
         for i, task in enumerate(self._tasks):
-            if self._stopped: break
-            while self._paused and not self._stopped: self.msleep(200)
-            if task.status in (TaskStatus.COMPLETED, TaskStatus.RUNNING): continue
+            with QMutexLocker(self._mutex):
+                if self._stopped:
+                    break
+            while True:
+                with QMutexLocker(self._mutex):
+                    if self._stopped or not self._paused:
+                        break
+                self.msleep(200)
+            with QMutexLocker(self._mutex):
+                if self._stopped:
+                    break
+                if task.status in (TaskStatus.COMPLETED, TaskStatus.RUNNING):
+                    continue
             self._run_task(i, task, client)
         self.log_message.emit("队列处理完毕")
         self.all_done.emit(); client.close()
 
     def _run_task(self, index: int, task: TaskItem, client: ComfyUIClient):
-        task.status = TaskStatus.RUNNING
+        with QMutexLocker(self._mutex):
+            task.status = TaskStatus.RUNNING
         self.task_started.emit(index, task)
         self.log_message.emit(f"[{index+1}] 开始: {task.prompt_summary()}")
         t0 = time.time()
@@ -80,7 +110,9 @@ class QueueEngine(QThread):
             cid = str(uuid.uuid4())
             pid = client.submit_prompt(workflow, cid)
             def on_progress(cur, mx, frac):
-                task.progress = frac; self.task_progress.emit(index, frac)
+                with QMutexLocker(self._mutex):
+                    task.progress = frac
+                self.task_progress.emit(index, frac)
             client.watch_progress(pid, cid, on_progress)
             images = client.fetch_result(pid)
             if not images: raise ComfyUIError("ComfyUI 未返回图片")
@@ -89,28 +121,37 @@ class QueueEngine(QThread):
             fp = fp.replace("{date}", datetime.now().strftime("%Y-%m-%d"))
             fp = fp.replace("{prompt_20}", task.prompt[:20].replace("/", "_"))
             fp = fp.replace("{workflow}", Path(wf_path).stem)
-            task.result_images = []
+            result_images = []
             for ii, img in enumerate(images):
-                dest = str(Path(out_base) / f"{fp.format(i=ii+1)}{Path(img['filename']).suffix or '.png'}")
+                dest = str(Path(out_base) / f"{fp.format(index=ii+1)}{Path(img['filename']).suffix or '.png'}")
                 client.download_image(img["filename"], dest)
-                task.result_images.append(dest)
-            task.status = TaskStatus.COMPLETED; task.progress = 1.0
-            task.elapsed_seconds = time.time() - t0
+                result_images.append(dest)
+            with QMutexLocker(self._mutex):
+                task.result_images = result_images
+                task.status = TaskStatus.COMPLETED
+                task.progress = 1.0
+                task.elapsed_seconds = time.time() - t0
             self.task_completed.emit(index, task)
             self.log_message.emit(f"[{index+1}] 完成 ({task.elapsed_seconds:.1f}s)")
         except ComfyUIError as e:
-            task.status = TaskStatus.FAILED; task.error_message = str(e)
-            task.elapsed_seconds = time.time() - t0
+            with QMutexLocker(self._mutex):
+                task.status = TaskStatus.FAILED
+                task.error_message = str(e)
+                task.elapsed_seconds = time.time() - t0
             self.task_failed.emit(index, str(e))
             self.log_message.emit(f"[{index+1}] 失败: {e}")
         except Exception as e:
-            task.status = TaskStatus.FAILED; task.error_message = str(e)
-            task.elapsed_seconds = time.time() - t0
+            with QMutexLocker(self._mutex):
+                task.status = TaskStatus.FAILED
+                task.error_message = str(e)
+                task.elapsed_seconds = time.time() - t0
             self.task_failed.emit(index, str(e))
             self.log_message.emit(f"[{index+1}] 错误: {e}")
 
     def queue_data(self) -> dict:
-        return {"tasks": [t.to_dict() for t in self._tasks]}
+        with QMutexLocker(self._mutex):
+            return {"tasks": [t.to_dict() for t in self._tasks]}
 
     def load_queue_data(self, data: dict) -> None:
-        self._tasks = [TaskItem.from_dict(d) for d in data.get("tasks", [])]
+        with QMutexLocker(self._mutex):
+            self._tasks = [TaskItem.from_dict(d) for d in data.get("tasks", [])]

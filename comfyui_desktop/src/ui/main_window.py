@@ -254,8 +254,8 @@ class MainWindow(QMainWindow):
         splitter.addWidget(self.workflow_panel)
 
         # Right panel
-        right = QWidget()
-        right_layout = QVBoxLayout(right)
+        self._right_panel = QWidget()
+        right_layout = QVBoxLayout(self._right_panel)
         right_layout.setContentsMargins(0, 0, 0, 0)
 
         self.prompt_panel = PromptPanel()
@@ -267,7 +267,7 @@ class MainWindow(QMainWindow):
         self.queue_panel.remove_task.connect(self._remove_task)
         right_layout.addWidget(self.queue_panel, 2)
 
-        splitter.addWidget(right)
+        splitter.addWidget(self._right_panel)
         splitter.setSizes([240, 1000])
         root.addWidget(splitter)
 
@@ -278,12 +278,7 @@ class MainWindow(QMainWindow):
         self.log_widget.setReadOnly(True)
         self.log_widget.setMaximumBlockCount(500)
         self.log_widget.setMaximumHeight(120)
-
-        # Add log to the right panel's layout
-        splitter = self.centralWidget().layout().itemAt(0).widget()
-        if isinstance(splitter, QSplitter):
-            right_widget = splitter.widget(1)
-            right_widget.layout().addWidget(self.log_widget)
+        self._right_panel.layout().addWidget(self.log_widget)
 
     def _append_log(self, msg: str):
         ts = datetime.now().strftime("%H:%M:%S")
@@ -332,7 +327,7 @@ class MainWindow(QMainWindow):
 
     def _pause_queue(self):
         if self.engine:
-            if self.engine._paused:
+            if self.engine.is_paused():
                 self.engine.resume()
                 self.pause_btn.setText("⏸ 暂停")
                 self._append_log("队列已恢复")

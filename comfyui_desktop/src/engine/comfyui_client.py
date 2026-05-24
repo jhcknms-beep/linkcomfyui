@@ -23,7 +23,7 @@ class ComfyUIClient:
             r = self.session.get(f"{self.config.comfyui_url}/api/system_stats", timeout=10)
             r.raise_for_status()
             return True
-        except Exception:
+        except requests.RequestException:
             return False
 
     def submit_prompt(self, workflow: dict, client_id: str | None = None) -> str:
@@ -39,7 +39,7 @@ class ComfyUIClient:
             if "prompt_id" not in data:
                 raise ComfyUIError(f"Unexpected response: {data}")
             return data["prompt_id"]
-        except Exception as e:
+        except requests.RequestException as e:
             raise ComfyUIError(f"Failed to submit prompt: {e}") from e
 
     def watch_progress(self, prompt_id: str, client_id: str,

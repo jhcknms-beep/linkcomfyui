@@ -1,5 +1,6 @@
 import pytest
 from unittest.mock import patch, MagicMock
+import requests
 from src.engine.comfyui_client import ComfyUIClient, ComfyUIError
 from src.utils.config import AppConfig
 
@@ -18,7 +19,7 @@ def test_check_connection_ok(mock_get, client):
 
 @patch("src.engine.comfyui_client.requests.Session.get")
 def test_check_connection_fail(mock_get, client):
-    mock_get.side_effect = Exception("refused")
+    mock_get.side_effect = requests.ConnectionError("refused")
     assert client.check_connection() is False
 
 
@@ -31,7 +32,7 @@ def test_submit_prompt(mock_post, client):
 
 @patch("src.engine.comfyui_client.requests.Session.post")
 def test_submit_prompt_error(mock_post, client):
-    mock_post.side_effect = Exception("boom")
+    mock_post.side_effect = requests.ConnectionError("boom")
     with pytest.raises(ComfyUIError, match="Failed to submit"):
         client.submit_prompt({})
 

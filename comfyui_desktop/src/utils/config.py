@@ -31,11 +31,14 @@ class AppConfig:
             "theme": self.theme,
         }
 
-    def from_dict(self, d: dict) -> None:
-        self.comfyui_host = d.get("comfyui_host", self.comfyui_host)
-        self.comfyui_port = d.get("comfyui_port", self.comfyui_port)
-        self.timeout_seconds = d.get("timeout_seconds", self.timeout_seconds)
-        self.max_retries = d.get("max_retries", self.max_retries)
-        self.workflow_directory = d.get("workflow_directory", self.workflow_directory)
-        self.output_directory = d.get("output_directory", self.output_directory)
-        self.theme = d.get("theme", self.theme)
+    @classmethod
+    def from_dict(cls, d: dict) -> AppConfig:
+        return cls(
+            comfyui_host=d.get("comfyui_host", "127.0.0.1"),
+            comfyui_port=d.get("comfyui_port", 8188),
+            timeout_seconds=d.get("timeout_seconds", 300),
+            max_retries=d.get("max_retries", 2),
+            workflow_directory=d.get("workflow_directory", ""),
+            output_directory=d.get("output_directory", ""),
+            theme=d.get("theme", "dark"),
+        )

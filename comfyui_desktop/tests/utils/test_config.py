@@ -28,6 +28,6 @@ def test_serialization():
     c = AppConfig()
     c.comfyui_host = "h"; c.workflow_directory = "/wf"
     d = c.to_dict()
-    c2 = AppConfig(); c2.from_dict(d)
+    c2 = AppConfig.from_dict(d)
     assert c2.comfyui_host == "h"
     assert c2.workflow_directory == "/wf"
